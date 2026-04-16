@@ -3,107 +3,221 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
-import 'package:jedi/singletons/AdsSingleton.dart';
-import 'package:jedi/widgets/BannerAdd.dart';
-import 'package:open_file/open_file.dart';
 import 'package:jedi/routes.dart';
 import 'package:jedi/state/json-files-state/jsonFiles_bloc.dart';
+import 'package:jedi/state/theme_cubit.dart';
 import 'package:jedi/utils/Constants.dart';
 import 'package:jedi/utils/utility.dart';
+import 'package:jedi/widgets/BannerAdd.dart';
 import 'package:jedi/widgets/FileTile.dart';
 import 'package:rxdart/rxdart.dart';
 
 class SearchScreen extends StatefulWidget {
-
-  SearchScreen({
-    Key? key,
-  }) : super(key: key ?? const ValueKey<String>('ScaffoldWithNavBar'));
+  SearchScreen({Key? key})
+      : super(key: key ?? const ValueKey<String>('SearchScreen'));
 
   @override
   State<SearchScreen> createState() => _SearchScreenState();
 }
 
 class _SearchScreenState extends State<SearchScreen> {
-  late JsonFilesBloc bloc=BlocProvider.of<JsonFilesBloc>(context);
-  final BehaviorSubject<String> searchSubject = BehaviorSubject();
+  late final JsonFilesBloc _bloc = BlocProvider.of<JsonFilesBloc>(context);
+  final BehaviorSubject<String> _searchSubject = BehaviorSubject();
+  final TextEditingController _ctrl = TextEditingController();
+  final FocusNode _focus = FocusNode();
 
   @override
   void initState() {
-    searchSubject
-        .debounceTime(const Duration(milliseconds: 500))
+    super.initState();
+    _searchSubject
+        .debounceTime(const Duration(milliseconds: 400))
         .listen((value) {
       if (!mounted) return;
-      if(!value.isEmpty) bloc.add(SearchFile(path: Constants.rootStoragePath, nameLike: value));
-      else {
-        bloc.add(const ResetSearch());
+      if (value.isNotEmpty) {
+        _bloc.add(SearchFile(path: Constants.rootStoragePath, nameLike: value));
+      } else {
+        _bloc.add(const ResetSearch());
       }
-      }, cancelOnError: false);
-    super.initState();
+    }, cancelOnError: false);
+
+    // Auto-focus the search field
+    WidgetsBinding.instance.addPostFrameCallback((_) => _focus.requestFocus());
   }
 
   @override
   Widget build(BuildContext context) {
+    final isDark   = Theme.of(context).brightness == Brightness.dark;
+    final appBarBg = isDark ? Constants.darkAppBar : Constants.green400;
 
     return Scaffold(
       appBar: AppBar(
+        backgroundColor: appBarBg,
         elevation: 5,
         leading: const Padding(
           padding: EdgeInsets.only(left: 12),
-          child: Center(child: Text("Json Editor",style: TextStyle(color: Constants.green100,fontFamily: "bangers",letterSpacing: 2,fontSize: 28,fontWeight: FontWeight.bold),softWrap: false,overflow: TextOverflow.visible,)),
+          child: Center(
+            child: Text(
+              'JEDI',
+              style: TextStyle(
+                color: Constants.green100,
+                fontFamily: 'bangers',
+                letterSpacing: 3,
+                fontSize: 28,
+                fontWeight: FontWeight.bold,
+              ),
+              softWrap: false,
+              overflow: TextOverflow.visible,
+            ),
+          ),
         ),
         actions: [
-          IconButton(onPressed: () => GoRouter.of(context).pushNamed(AppRoutes.searchRoute.name), icon: const Icon(Icons.search,color: Constants.green100,)),
+          IconButton(
+            icon: Icon(isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
+            tooltip: isDark ? 'Light mode' : 'Dark mode',
+            onPressed: () => context.read<ThemeCubit>().toggle(context),
+          ),
         ],
-        bottom: PreferredSize(preferredSize: const Size(double.infinity,  60),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12.0),
-              child: TextFormField(onChanged: (value) => searchSubject.sink.add(value),enableSuggestions: true,style: TextStyle(color: Constants.green100,fontSize: 16),decoration: InputDecoration(border: InputBorder.none),),
-            )),
+        bottom: PreferredSize(
+          preferredSize: const Size(double.infinity, 60),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: TextField(
+              controller: _ctrl,
+              focusNode: _focus,
+              onChanged: (v) => _searchSubject.sink.add(v),
+              style: TextStyle(
+                  color: isDark ? Constants.darkText : Constants.green100,
+                  fontSize: 16,
+                  fontFamily: 'oxanium'),
+              decoration: InputDecoration(
+                hintText: 'Search JSON files…',
+                hintStyle: TextStyle(
+                    color: isDark
+                        ? Constants.darkSubtext.withOpacity(0.6)
+                        : Constants.green100.withOpacity(0.6)),
+                border: InputBorder.none,
+                suffixIcon: _ctrl.text.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.clear, color: Constants.green100),
+                        onPressed: () {
+                          _ctrl.clear();
+                          _searchSubject.sink.add('');
+                        },
+                      )
+                    : null,
+              ),
+            ),
+          ),
+        ),
       ),
       body: BlocBuilder<JsonFilesBloc, JsonFilesState>(
-          buildWhen: (previous, current) => previous.searchStream != current.searchStream,
-          builder: (context, state) {
-            final searchStream = state.searchStream;
-            //searchStream will never be null as initial it is null but blockBuilder won't run initially it run only on state change
-            return Flex(direction: Axis.vertical,
+        buildWhen: (prev, cur) => prev.searchStream != cur.searchStream,
+        builder: (context, state) {
+          final searchStream = state.searchStream;
+          return Column(
             children: [
-              Expanded(child: searchStream==null ? Center(child: Text("Try seaching Json files",style: const TextStyle(color: Constants.green600,height: 2))) :
-              StreamBuilder(stream: searchStream, builder: (context, snapshot) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12.0,vertical: 8),
-                      child: Text("Total ${snapshot.data?.length ?? 0} Json files found.",style: TextStyle(fontWeight: FontWeight.bold),),
-                    ),
-                    Expanded(child: ListView.builder(itemCount: snapshot.data?.length ?? 0,itemBuilder: (context, index) {
-                      final File file=snapshot.data![index];
-                      return Padding(
-                        padding: const EdgeInsets.all(6.0),
-                        child: FileTile(file: file,onPress: (offset) => _fileClick(RelativeRect.fromLTRB(offset.dx, offset.dy, 0, 0),file)),
-                      );
-                    },))
-                  ],
-                );
-              },)),
-              const BannerAdd()
-            ],);
-          }),
-
+              Expanded(
+                child: searchStream == null
+                    ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.manage_search,
+                                size: 64,
+                                color: isDark
+                                    ? Constants.darkBorder
+                                    : Constants.green300),
+                            const SizedBox(height: 12),
+                            Text(
+                              'Search for JSON files by name',
+                              style: TextStyle(
+                                  color: isDark
+                                      ? Constants.darkSubtext
+                                      : Constants.green600),
+                            ),
+                          ],
+                        ),
+                      )
+                    : StreamBuilder<List<File>>(
+                        stream: searchStream,
+                        builder: (context, snapshot) {
+                          final files = snapshot.data ?? [];
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 16, vertical: 8),
+                                child: Text(
+                                  '${files.length} file${files.length == 1 ? '' : 's'} found',
+                                  style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      color: isDark
+                                          ? Constants.darkSubtext
+                                          : Colors.black54),
+                                ),
+                              ),
+                              Expanded(
+                                child: ListView.builder(
+                                  itemCount: files.length,
+                                  itemBuilder: (context, index) {
+                                    final file = files[index];
+                                    return Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8, vertical: 4),
+                                      child: FileTile(
+                                        file: file,
+                                        onPress: (offset) => _onFileClick(
+                                          RelativeRect.fromLTRB(
+                                              offset.dx, offset.dy, 0, 0),
+                                          file,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+              ),
+              const BannerAdd(),
+            ],
+          );
+        },
+      ),
     );
   }
 
-  _fileClick(RelativeRect position,File file) async {
-    if(!Utility.isJsonFile(file)){
-      throw Exception("Dev error, file must be json");
-    }
-    showMenu(context: context, position: position, items: [PopupMenuItem(child: Text("Json Viewer"),onTap: () => GoRouter.of(context).pushNamed(AppRoutes.jsonViewer.name,extra: {'file':file}),),
-      PopupMenuItem(child: Text("Json Editor"),onTap: () => GoRouter.of(context).pushNamed(AppRoutes.jsonEditor.name,extra: {'file':file}),)]);
+  void _onFileClick(RelativeRect position, File file) {
+    if (!Utility.isJsonFile(file)) throw Exception('Dev error: must be JSON');
+    showMenu(context: context, position: position, items: [
+      PopupMenuItem(
+        child: const ListTile(
+            leading: Icon(Icons.visibility_outlined),
+            title: Text('JSON Viewer'),
+            dense: true),
+        onTap: () => GoRouter.of(context)
+            .pushNamed(AppRoutes.jsonViewer.name, extra: {'file': file}),
+      ),
+      PopupMenuItem(
+        child: const ListTile(
+            leading: Icon(Icons.edit_outlined),
+            title: Text('JSON Editor'),
+            dense: true),
+        onTap: () => GoRouter.of(context)
+            .pushNamed(AppRoutes.jsonEditor.name, extra: {'file': file}),
+      ),
+    ]);
   }
 
   @override
   void dispose() {
-    bloc.add(const ResetSearch());
+    _bloc.add(const ResetSearch());
+    _searchSubject.close();
+    _ctrl.dispose();
+    _focus.dispose();
     super.dispose();
   }
 }
